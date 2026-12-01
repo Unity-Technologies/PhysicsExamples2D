@@ -147,21 +147,6 @@ MonoBehaviour:
       frameRateVisible: 0
       catchUpSteps: 0
       subSteps: 0
-  - exampleName: Joint Grid
-    category: Benchmarks
-    description: A large grid of bodies connected by Hinge Joints.
-    purpose: 'A grid of circles, each hinged to the neighbor above it and the neighbor to its left, hanging like a cloth. It stress-tests a large number of joints, both for performance and for how stable they stay.
-
-      The grid always covers the same area, so a higher count means more, smaller circles and links.'
-    controls: 'Grid Size: how many circles it is across and down. The grid is rebuilt when it changes.'
-    scenePath: Assets/Examples/JointGrid/JointGrid.unity
-    state:
-      overriddenDrawOptions: 128
-      fixedDrawOptions: 0
-      sleeping: 0
-      frameRateVisible: 0
-      catchUpSteps: 0
-      subSteps: 0
   - exampleName: Junkyard
     category: Benchmarks
     description: A kinematic pusher sweeping through thousands of small shapes in a walled yard.
@@ -844,6 +829,39 @@ MonoBehaviour:
     state:
       overriddenDrawOptions: 128
       fixedDrawOptions: 128
+      sleeping: 0
+      frameRateVisible: 0
+      catchUpSteps: 0
+      subSteps: 0
+  - exampleName: Cloth
+    category: Joints
+    description: A sheet of cloth made of particles held together by Distance Joints.
+    purpose: 'A sheet of small circles, each held to its neighbors by distance joints, behaving as cloth. Each particle is a Physics Pose with a Physics Area Circle, and each link is a Physics Constraint Distance.
+
+      In 2D the sheet moves only within its own plane, so what makes it read as cloth is how far it stretches and how easily each square of four particles shears out of shape. The links to the neighbors across and down set the stretch, and the links across each square''s diagonals set the shear. With no shear stiffness the sheet hangs like a net, and with more it holds together as a sheet.
+
+      Each link is drawn from pale to red as it stretches. It can hang from its two top corners, fly as a flag from its left edge, or hang from its top edge.'
+    controls: 'Pin Mode: where the cloth is held, by its two top corners, along its left edge as a flag, or along its top edge.
+
+      Columns and Rows: how many particles the cloth is across and down. The cloth is rebuilt when these or the pin mode change.
+
+      Stretch Stiffness and Shear Stiffness: the spring frequency of the stretch and shear links. Zero shear stiffness leaves the sheet free to shear like a net.
+
+      Damping: how quickly the springs stop oscillating, where one settles without overshooting.
+
+      Max Stretch: the length, as a multiple of its rest length, at which a stretch link''s limit stops it stretching however soft its spring is. A heavy load, such as strong wind on a wide cloth, can still pull a link past it.
+
+      Wind Speed and Gust: the wind blowing from the left, and how much it swings and varies as gusts travel through the cloth. The wind also slows each particle as it moves against the air.
+
+      Tearing: dragging erases the particles under the pointer instead of pulling the cloth, along with their links and the shear links of every square they were a corner of. Panning the camera is off while it is on.
+
+      Release: drops the pins so the cloth falls. Reset puts them back.
+
+      With Tearing off, drag any part of the cloth to pull it.'
+    scenePath: Assets/Examples/Cloth/Cloth.unity
+    state:
+      overriddenDrawOptions: 128
+      fixedDrawOptions: 0
       sleeping: 0
       frameRateVisible: 0
       catchUpSteps: 0

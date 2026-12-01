@@ -337,12 +337,14 @@ public class CameraManipulator : MonoBehaviour
         m_ManipulatorState = ManipulatorState.None;
     }
 
-    // True when the pointer is over any menu UI. Hit-tests the shared UI Toolkit panel each frame:
-    // every panel root is picking-mode Ignore, so Pick only returns a non-null element when the
-    // pointer is actually over a menu's content. This is robust to panel sort order and overlap,
-    // unlike tracking PointerEnter/Leave per menu-region (which desyncs when regions occlude).
-    private bool IsPointerOverUI()
+    /// <summary>
+    /// Returns whether the pointer is over any menu, so an example that reads the mouse itself can ignore clicks meant for the menus.
+    /// </summary>
+    public bool IsPointerOverUI()
     {
+        // It picks against the shared UI Toolkit panel, where every panel root ignores picking, so a pick only finds an element over a menu's content.
+        // This holds whatever the panels' sort order or overlap, which tracking the pointer entering and leaving each menu does not.
+
         // Resolve the shared panel lazily (all UIDocuments use the same PanelSettings → one panel).
         if (m_UIPanel == null)
         {
