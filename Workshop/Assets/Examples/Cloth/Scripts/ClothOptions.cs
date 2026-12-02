@@ -1,7 +1,7 @@
 using UnityEngine;
 
 /// <summary>
-/// Adds the cloth's controls to the Workshop: a Release button that drops the pins, the layout controls, which rebuild the cloth, and the spring, wind and tearing controls, which act on it live.
+/// Adds the cloth's controls to the Workshop: a Release button that drops the pins, the layout controls, which rebuild the cloth, and the spring, wind, rendering and tearing controls, which act on it live.
 /// </summary>
 public sealed class ClothOptions : WorkshopOptionsProvider
 {
@@ -45,6 +45,9 @@ public sealed class ClothOptions : WorkshopOptionsProvider
         // Wind.
         AddSlider("Wind Speed", m_Contents.windSpeed, 0f, ClothContents.MaxWindSpeed, value => m_Contents.windSpeed = value);
         AddSlider("Gust", m_Contents.gust, 0f, ClothContents.MaxGust, value => m_Contents.gust = value);
+
+        // Rendering.
+        AddToggle("Render", m_Contents.rendering, value => m_Contents.rendering = value);
 
         // Tearing.
         AddToggle("Tearing", m_Contents.tearing, value => m_Contents.tearing = value);

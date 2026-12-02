@@ -895,7 +895,7 @@ MonoBehaviour:
 
       In 2D the sheet moves only within its own plane, so what makes it read as cloth is how far it stretches and how easily each square of four particles shears out of shape. The links to the neighbors across and down set the stretch, and the links across each square''s diagonals set the shear. With no shear stiffness the sheet hangs like a net, and with more it holds together as a sheet.
 
-      Each link is drawn from pale to red as it stretches. It can hang from its two top corners, fly as a flag from its left edge, or hang from its top edge.'
+      The cloth is drawn as a textured sheet that bends with the particles, or as the particles themselves with each link drawn from pale to red as it stretches. It can hang from its two top corners, fly as a flag from its left edge, or hang from its top edge.'
     Controls: 'Pin Mode: where the cloth is held, by its two top corners, along its left edge as a flag, or along its top edge.
 
       Columns and Rows: how many particles the cloth is across and down. The cloth is rebuilt when these or the pin mode change.
@@ -908,10 +908,12 @@ MonoBehaviour:
 
       Wind Speed and Gust: the wind blowing from the left, and how much it swings and varies as gusts travel through the cloth. The wind also slows each particle as it moves against the air.
 
+      Render: draws the cloth as a textured sheet stretched across the particles, leaving out every square that has lost a corner. With it off, the particles and links are drawn instead.
+
       Tearing: dragging erases the particles under the pointer instead of pulling the cloth, along with their links and the shear links of every square they were a corner of. Panning the camera is off while it is on.
 
       Release: drops the pins so the cloth falls. Reset puts them back.
 
       With Tearing off, drag any part of the cloth to pull it.'
     TypeName: JointCloth, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null
-    Data: {fileID: 0}
+    Data: {fileID: 11400000, guid: 6ee6f5eb62f97dc4a81a839571e46287, type: 2}

@@ -1,14 +1,17 @@
+using System;
+
 using Unity.Collections;
 using Unity.U2D.Physics;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.Rendering;
 
 // Run Tools > 2D > Physics > Rebuild Sandbox Registry after adding or renaming this class.
 // The class is not named Cloth because that is the name of a built-in Unity component, which stops AddComponent from finding it by name.
 [ExampleScene("Joints", "A sheet of cloth made of particles held together by Distance Joints.",
     Name = "Cloth",
-    Purpose = "A sheet of small circles, each held to its neighbors by distance joints, behaving as cloth.\nIn 2D the sheet moves only within its own plane, so what makes it read as cloth is how far it stretches and how easily each square of four particles shears out of shape. The links to the neighbors across and down set the stretch, and the links across each square's diagonals set the shear. With no shear stiffness the sheet hangs like a net, and with more it holds together as a sheet.\nEach link is drawn from pale to red as it stretches. It can hang from its two top corners, fly as a flag from its left edge, or hang from its top edge.",
-    Controls = "Pin Mode: where the cloth is held, by its two top corners, along its left edge as a flag, or along its top edge.\nColumns and Rows: how many particles the cloth is across and down. The cloth is rebuilt when these or the pin mode change.\nStretch Stiffness and Shear Stiffness: the spring frequency of the stretch and shear links. Zero shear stiffness leaves the sheet free to shear like a net.\nDamping: how quickly the springs stop oscillating, where one settles without overshooting.\nMax Stretch: the length, as a multiple of its rest length, at which a stretch link's limit stops it stretching however soft its spring is. A heavy load, such as strong wind on a wide cloth, can still pull a link past it.\nWind Speed and Gust: the wind blowing from the left, and how much it swings and varies as gusts travel through the cloth. The wind also slows each particle as it moves against the air.\nTearing: dragging erases the particles under the pointer instead of pulling the cloth, along with their links and the shear links of every square they were a corner of. Panning the camera is off while it is on.\nRelease: drops the pins so the cloth falls. Reset puts them back.\nWith Tearing off, drag any part of the cloth to pull it.")]
+    Purpose = "A sheet of small circles, each held to its neighbors by distance joints, behaving as cloth.\nIn 2D the sheet moves only within its own plane, so what makes it read as cloth is how far it stretches and how easily each square of four particles shears out of shape. The links to the neighbors across and down set the stretch, and the links across each square's diagonals set the shear. With no shear stiffness the sheet hangs like a net, and with more it holds together as a sheet.\nThe cloth is drawn as a textured sheet that bends with the particles, or as the particles themselves with each link drawn from pale to red as it stretches. It can hang from its two top corners, fly as a flag from its left edge, or hang from its top edge.",
+    Controls = "Pin Mode: where the cloth is held, by its two top corners, along its left edge as a flag, or along its top edge.\nColumns and Rows: how many particles the cloth is across and down. The cloth is rebuilt when these or the pin mode change.\nStretch Stiffness and Shear Stiffness: the spring frequency of the stretch and shear links. Zero shear stiffness leaves the sheet free to shear like a net.\nDamping: how quickly the springs stop oscillating, where one settles without overshooting.\nMax Stretch: the length, as a multiple of its rest length, at which a stretch link's limit stops it stretching however soft its spring is. A heavy load, such as strong wind on a wide cloth, can still pull a link past it.\nWind Speed and Gust: the wind blowing from the left, and how much it swings and varies as gusts travel through the cloth. The wind also slows each particle as it moves against the air.\nRender: draws the cloth as a textured sheet stretched across the particles, leaving out every square that has lost a corner. With it off, the particles and links are drawn instead.\nTearing: dragging erases the particles under the pointer instead of pulling the cloth, along with their links and the shear links of every square they were a corner of. Panning the camera is off while it is on.\nRelease: drops the pins so the cloth falls. Reset puts them back.\nWith Tearing off, drag any part of the cloth to pull it.")]
 public sealed class JointCloth : SandboxExampleBehaviour
 {
     #region Overrides
@@ -36,6 +39,8 @@ public sealed class JointCloth : SandboxExampleBehaviour
         m_StretchJoints = new NativeList<PhysicsDistanceJoint>(Allocator.Persistent);
         m_ShearJoints = new NativeList<PhysicsDistanceJoint>(Allocator.Persistent);
 
+        m_ClothRenderer = new ClothRenderer(((JointClothData)ExampleData).clothMaterial);
+
         PhysicsEvents.PreSimulate += ApplyWind;
     }
 
@@ -60,6 +65,9 @@ public sealed class JointCloth : SandboxExampleBehaviour
 
         if (m_ShearJoints.IsCreated)
             m_ShearJoints.Dispose();
+
+        m_ClothRenderer?.Dispose();
+        m_ClothRenderer = null;
     }
 
     /// <summary>
@@ -102,6 +110,13 @@ public sealed class JointCloth : SandboxExampleBehaviour
         AddSlider("Wind Speed", m_WindSpeed, 0f, MaxWindSpeed, value => m_WindSpeed = value);
         AddSlider("Gust", m_Gust, 0f, MaxGust, value => m_Gust = value);
 
+        // Rendering.
+        AddToggle("Render", m_Rendering, value =>
+        {
+            m_Rendering = value;
+            UpdateParticleDrawing();
+        });
+
         // Tearing.
         AddToggle("Tearing", m_Tearing, value =>
         {
@@ -126,7 +141,7 @@ public sealed class JointCloth : SandboxExampleBehaviour
         var world = World;
 
         // Ground.
-        // It is a tray, a floor with a wall at each end, so particles torn free or a released cloth stay in view rather than rolling away.
+        // It is a closed box, a floor and a roof with a wall at each end, so particles torn free, a released cloth, or pieces cut loose and blown up by a strong wind stay in view.
         {
             var groundDefinition = new PhysicsBodyDefinition { type = PhysicsBody.BodyType.Static };
             var groundBody = world.CreateBody(groundDefinition);
@@ -139,6 +154,7 @@ public sealed class JointCloth : SandboxExampleBehaviour
             groundBody.CreateShape(new SegmentGeometry { point1 = floorLeft, point2 = floorRight }, shapeDefinition);
             groundBody.CreateShape(new SegmentGeometry { point1 = floorLeft + wallRise, point2 = floorLeft }, shapeDefinition);
             groundBody.CreateShape(new SegmentGeometry { point1 = floorRight, point2 = floorRight + wallRise }, shapeDefinition);
+            groundBody.CreateShape(new SegmentGeometry { point1 = floorRight + wallRise, point2 = floorLeft + wallRise }, shapeDefinition);
         }
 
         // Particles.
@@ -147,7 +163,8 @@ public sealed class JointCloth : SandboxExampleBehaviour
             // Rotation is locked because a particle's links are anchored at its center, so nothing would stop it spinning in place.
             // There is no damping, because the wind already slows each particle against the moving air.
             var bodyDefinition = new PhysicsBodyDefinition { linearDamping = 0f, constraints = PhysicsBody.BodyConstraints.Rotation };
-            var shapeDefinition = new PhysicsShapeDefinition { density = ParticleDensity };
+            // The particles are only drawn while the cloth isn't rendered as a sheet, which would otherwise be hidden under them.
+            var shapeDefinition = new PhysicsShapeDefinition { density = ParticleDensity, worldDrawing = !m_Rendering };
             var circleGeometry = new CircleGeometry { radius = ParticleRadius };
 
             for (var row = 0; row < m_Rows; ++row)
@@ -166,6 +183,8 @@ public sealed class JointCloth : SandboxExampleBehaviour
                     m_Bodies.Add(body);
                 }
             }
+
+            m_ClothRenderer.Build(m_Columns, m_Rows, m_Bodies.AsArray());
         }
 
         // Links.
@@ -218,13 +237,17 @@ public sealed class JointCloth : SandboxExampleBehaviour
 
     #endregion
 
-    // Runs the eraser while tearing is on, then draws every stretch link, colored from relaxed to fully stretched, so the stiffness settings can be seen as well as felt.
+    // Runs the eraser while tearing is on.
+    // While the cloth isn't rendered as a sheet, it also draws every stretch link, colored from relaxed to fully stretched, so the stiffness settings can be seen as well as felt.
     private void Update()
     {
         var world = World;
 
         if (m_Tearing)
             Erase(world);
+
+        if (m_Rendering)
+            return;
 
         foreach (var joint in m_StretchJoints)
         {
@@ -233,6 +256,24 @@ public sealed class JointCloth : SandboxExampleBehaviour
 
             var stretch = Mathf.InverseLerp(1f, FullStretchDrawRatio, joint.currentDistance / joint.distance);
             world.DrawLine(joint.bodyA.position, joint.bodyB.position, Color.Lerp(RelaxedColor, StretchedColor, stretch));
+        }
+    }
+
+    // Renders the cloth as a sheet once the particles have moved for the frame.
+    // It runs while the world is paused too, so the sheet stays on screen.
+    private void LateUpdate()
+    {
+        if (m_Rendering)
+            m_ClothRenderer.Render(World);
+    }
+
+    // Shows the particles only while the cloth isn't rendered as a sheet.
+    private void UpdateParticleDrawing()
+    {
+        foreach (var shape in m_Shapes)
+        {
+            if (shape.isValid)
+                shape.worldDrawing = !m_Rendering;
         }
     }
 
@@ -436,12 +477,12 @@ public sealed class JointCloth : SandboxExampleBehaviour
     // Gravity and the springs move the cloth the same whatever its weight, but the wind pushes on a particle's width, so a particle this small has to be dense or the wind's drag overwhelms it and the cloth breaks apart.
     private const float ParticleDensity = 5f;
 
-    // Where the cloth and the tray sit in the world.
-    // The tray's floor and walls lie inside the default view, clear of the menus at its bottom edge.
+    // Where the cloth and the box around it sit in the world.
+    // The box lies inside the default view, its floor clear of the menus at the bottom edge and its roof just inside the top edge.
     private const float TopEdgeHeight = 2f;
     private const float GroundHeight = -2.5f;
     private const float GroundHalfWidth = 3.5f;
-    private const float GroundWallHeight = 4.8f;
+    private const float GroundWallHeight = 5.05f;
 
     // How far a link has to stretch, as a multiple of its rest length, to be drawn fully in the stretched color.
     private const float FullStretchDrawRatio = 1.25f;
@@ -483,6 +524,7 @@ public sealed class JointCloth : SandboxExampleBehaviour
     private float m_MaxStretch = 1.1f;
     private float m_WindSpeed = 2.5f;
     private float m_Gust = 1f;
+    private bool m_Rendering = true;
     private bool m_Tearing = true;
 
     // The particles and links of the current cloth, rebuilt with it.
@@ -499,6 +541,180 @@ public sealed class JointCloth : SandboxExampleBehaviour
     private float m_WindTime;
 
     private ControlsMenu.CustomButton m_ReleaseButton;
+
+    // Draws the cloth as a textured sheet while rendering is on.
+    private ClothRenderer m_ClothRenderer;
+
+    #endregion
+
+    #region Rendering Only
+
+    // Draws the cloth as a textured sheet that bends with the particles, with a vertex at each particle and two triangles across each square of four.
+    // It reads only the particles, so the cloth's physics needs no knowledge of how it is drawn.
+    // A square is drawn while all four of its corners remain, so the sheet tears wherever the particles are erased.
+    private sealed class ClothRenderer : IDisposable
+    {
+        public ClothRenderer(Material material)
+        {
+            m_Mesh = new Mesh { name = "Cloth" };
+            m_Mesh.MarkDynamic();
+            m_RenderParams = new RenderParams(material);
+        }
+
+        // Releases the sheet's mesh and buffers.
+        public void Dispose()
+        {
+            UnityEngine.Object.Destroy(m_Mesh);
+            DisposeBuffers();
+        }
+
+        // Lays the sheet out for a new cloth of the given size, with the texture stretched once across the whole grid.
+        // The bodies are the particles a row at a time from the top, and are kept so their positions can be read together each frame.
+        public void Build(int columns, int rows, NativeArray<PhysicsBody> bodies)
+        {
+            m_Columns = columns;
+            m_Rows = rows;
+
+            DisposeBuffers();
+            var particleCount = columns * rows;
+            m_Bodies = new NativeArray<PhysicsBody>(bodies, Allocator.Persistent);
+            m_Remaining = new NativeArray<bool>(particleCount, Allocator.Persistent);
+            m_Positions = new NativeArray<Vector3>(particleCount, Allocator.Persistent);
+            m_Triangles = new NativeArray<ushort>((columns - 1) * (rows - 1) * 6, Allocator.Persistent);
+
+            // Particles are numbered a row at a time from the top, so the first row takes the top of the texture.
+            var uvs = new NativeArray<Vector2>(particleCount, Allocator.Temp);
+            var colors = new NativeArray<Color32>(particleCount, Allocator.Temp);
+
+            for (var row = 0; row < rows; ++row)
+            {
+                for (var column = 0; column < columns; ++column)
+                {
+                    var particleIndex = row * columns + column;
+                    uvs[particleIndex] = new Vector2(column / (columns - 1f), 1f - row / (rows - 1f));
+                    colors[particleIndex] = Color.white;
+                }
+            }
+
+            m_Mesh.Clear();
+            m_Mesh.SetVertices(m_Positions);
+            m_Mesh.SetUVs(0, uvs);
+            m_Mesh.SetColors(colors);
+            uvs.Dispose();
+            colors.Dispose();
+
+            // No particles have been placed yet, so the triangles are filled on the first render.
+            m_TrianglesStale = true;
+        }
+
+        // Moves the sheet to the particles and draws it.
+        public void Render(PhysicsWorld world)
+        {
+            // The positions of every particle are read in one call.
+            // An erased particle's body is left out of the results rather than leaving a gap, so each result is matched to its particle in order.
+            using var transforms = PhysicsBody.GetBatchTransform(m_Bodies.AsReadOnlySpan());
+            if (transforms.Length == 0)
+                return;
+
+            var transformPlane = world.transformPlane;
+            var bounds = new Bounds();
+            var transformIndex = 0;
+
+            for (var particleIndex = 0; particleIndex < m_Bodies.Length; ++particleIndex)
+            {
+                var remains = transformIndex < transforms.Length && transforms[transformIndex].physicsBody == m_Bodies[particleIndex];
+
+                // A particle that has gone since the last frame takes its squares with it, so the triangles must be refilled.
+                if (m_Remaining[particleIndex] != remains)
+                {
+                    m_Remaining[particleIndex] = remains;
+                    m_TrianglesStale = true;
+                }
+
+                if (!remains)
+                    continue;
+
+                var position = PhysicsMath.ToPosition3D(transforms[transformIndex].position, Vector3.zero, transformPlane);
+                m_Positions[particleIndex] = position;
+
+                if (transformIndex++ == 0)
+                    bounds = new Bounds(position, Vector3.zero);
+                else
+                    bounds.Encapsulate(position);
+            }
+
+            m_Mesh.SetVertices(m_Positions, 0, m_Positions.Length, MeshUpdateFlags.DontRecalculateBounds);
+
+            if (m_TrianglesStale)
+            {
+                UpdateTriangles();
+                m_TrianglesStale = false;
+            }
+
+            m_Mesh.bounds = bounds;
+            Graphics.RenderMesh(m_RenderParams, m_Mesh, 0, Matrix4x4.identity);
+        }
+
+        // Fills the triangles of every square whose four corners all remain.
+        private void UpdateTriangles()
+        {
+            var triangleIndexCount = 0;
+
+            for (var row = 0; row < m_Rows - 1; ++row)
+            {
+                for (var column = 0; column < m_Columns - 1; ++column)
+                {
+                    var topLeft = row * m_Columns + column;
+                    var topRight = topLeft + 1;
+                    var bottomLeft = topLeft + m_Columns;
+                    var bottomRight = bottomLeft + 1;
+
+                    if (!m_Remaining[topLeft] || !m_Remaining[topRight] || !m_Remaining[bottomLeft] || !m_Remaining[bottomRight])
+                        continue;
+
+                    m_Triangles[triangleIndexCount++] = (ushort)topLeft;
+                    m_Triangles[triangleIndexCount++] = (ushort)topRight;
+                    m_Triangles[triangleIndexCount++] = (ushort)bottomRight;
+                    m_Triangles[triangleIndexCount++] = (ushort)topLeft;
+                    m_Triangles[triangleIndexCount++] = (ushort)bottomRight;
+                    m_Triangles[triangleIndexCount++] = (ushort)bottomLeft;
+                }
+            }
+
+            m_Mesh.SetIndices(m_Triangles, 0, triangleIndexCount, MeshTopology.Triangles, 0, calculateBounds: false);
+        }
+
+        // Releases the buffers sized for the current cloth.
+        private void DisposeBuffers()
+        {
+            if (m_Bodies.IsCreated)
+                m_Bodies.Dispose();
+
+            if (m_Remaining.IsCreated)
+                m_Remaining.Dispose();
+
+            if (m_Positions.IsCreated)
+                m_Positions.Dispose();
+
+            if (m_Triangles.IsCreated)
+                m_Triangles.Dispose();
+        }
+
+        // The sheet and how it is drawn.
+        private readonly Mesh m_Mesh;
+        private readonly RenderParams m_RenderParams;
+
+        // The size of the current cloth, its particle bodies, which of them remain, their positions and the triangles of the squares that remain.
+        private int m_Columns;
+        private int m_Rows;
+        private NativeArray<PhysicsBody> m_Bodies;
+        private NativeArray<bool> m_Remaining;
+        private NativeArray<Vector3> m_Positions;
+        private NativeArray<ushort> m_Triangles;
+
+        // Whether a particle has gone since the triangles were last filled.
+        private bool m_TrianglesStale;
+    }
 
     #endregion
 }

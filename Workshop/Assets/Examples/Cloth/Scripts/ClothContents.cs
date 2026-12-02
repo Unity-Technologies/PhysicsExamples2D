@@ -1,8 +1,11 @@
+using System;
 using System.Collections.Generic;
 
+using Unity.Collections;
 using Unity.U2D.Physics;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.Rendering;
 
 /// <summary>
 /// Builds a sheet of cloth from small circles, each held to its neighbors by distance joints, and blows a gusting wind through it.
@@ -10,6 +13,7 @@ using UnityEngine.InputSystem;
 /// </summary>
 /// <remarks>
 /// The links to the neighbors across and down set how far the cloth stretches, and the links across each square's diagonals set how easily it shears.
+/// While rendering is on, the cloth is drawn as a textured sheet that bends with the particles, and the particles and links are hidden.
 /// While tearing is on, dragging erases the particles under the pointer, along with their links and the shear links of every square they were a corner of.
 /// </remarks>
 public sealed class ClothContents : MonoBehaviour
@@ -90,11 +94,26 @@ public sealed class ClothContents : MonoBehaviour
                 // The particle and its links are built as it is activated, after the neighbors its links join it to.
                 particle.SetActive(true);
 
+                // The particle is only drawn while the cloth isn't rendered as a sheet, which would otherwise be hidden under it.
+                var shape = particle.GetComponent<PhysicsArea>().shape;
+                shape.worldDrawing = !sheetRendered;
+
                 m_ParticleIndices.Add(pose.body, m_Poses.Count);
                 m_Poses.Add(pose);
-                m_Shapes.Add(particle.GetComponent<PhysicsArea>().shape);
+                m_Shapes.Add(shape);
             }
         }
+
+        if (m_ClothRenderer == null)
+            return;
+
+        var bodies = new NativeArray<PhysicsBody>(m_Poses.Count, Allocator.Temp);
+
+        for (var particleIndex = 0; particleIndex < m_Poses.Count; ++particleIndex)
+            bodies[particleIndex] = m_Poses[particleIndex].body;
+
+        m_ClothRenderer.Build(m_Columns, m_Rows, bodies);
+        bodies.Dispose();
     }
 
     /// <summary>
@@ -239,6 +258,25 @@ public sealed class ClothContents : MonoBehaviour
     }
 
     /// <summary>
+    /// Whether the cloth is drawn as a textured sheet stretched across the particles, leaving out every square that has lost a corner.
+    /// While it is off, the particles and links are drawn instead.
+    /// </summary>
+    public bool rendering
+    {
+        get => m_Rendering;
+        set
+        {
+            m_Rendering = value;
+
+            foreach (var shape in m_Shapes)
+            {
+                if (shape.isValid)
+                    shape.worldDrawing = !sheetRendered;
+            }
+        }
+    }
+
+    /// <summary>
     /// Whether dragging erases the particles under the pointer instead of pulling the cloth.
     /// The camera's own dragging and panning are off while it is on, since the eraser takes the left mouse button.
     /// </summary>
@@ -253,6 +291,23 @@ public sealed class ClothContents : MonoBehaviour
             if (m_CameraManipulator != null)
                 m_CameraManipulator.DisableManipulators = value;
         }
+    }
+
+    // Whether the cloth is being drawn as a sheet, which needs rendering on and a material to render with.
+    private bool sheetRendered => m_Rendering && m_ClothRenderer != null;
+
+    // Creates the sheet renderer, which is laid out each time the cloth is rebuilt.
+    // Without a material there is nothing to render the sheet with, so the cloth is only ever drawn as particles and links.
+    private void Awake()
+    {
+        if (m_ClothMaterial != null)
+            m_ClothRenderer = new ClothRenderer(m_ClothMaterial);
+    }
+
+    private void OnDestroy()
+    {
+        m_ClothRenderer?.Dispose();
+        m_ClothRenderer = null;
     }
 
     private void OnEnable()
@@ -273,13 +328,17 @@ public sealed class ClothContents : MonoBehaviour
 
     private void Start() => Rebuild();
 
-    // Runs the eraser while tearing is on, then draws every stretch link, colored from relaxed to fully stretched, so the stiffness settings can be seen as well as felt.
+    // Runs the eraser while tearing is on.
+    // While the cloth isn't rendered as a sheet, it also draws every stretch link, colored from relaxed to fully stretched, so the stiffness settings can be seen as well as felt.
     private void Update()
     {
         var world = PhysicsWorld.defaultWorld;
 
         if (m_Tearing)
             Erase(world);
+
+        if (sheetRendered)
+            return;
 
         foreach (var link in m_StretchLinks)
         {
@@ -290,6 +349,14 @@ public sealed class ClothContents : MonoBehaviour
             var stretch = Mathf.InverseLerp(1f, FullStretchDrawRatio, joint.currentDistance / joint.distance);
             world.DrawLine(joint.bodyA.position, joint.bodyB.position, Color.Lerp(RelaxedColor, StretchedColor, stretch));
         }
+    }
+
+    // Renders the cloth as a sheet once the particles have moved for the frame.
+    // It runs while the world is paused too, so the sheet stays on screen.
+    private void LateUpdate()
+    {
+        if (sheetRendered)
+            m_ClothRenderer.Render(PhysicsWorld.defaultWorld);
     }
 
     // Applies the wind to every particle that is free to move.
@@ -517,12 +584,16 @@ public sealed class ClothContents : MonoBehaviour
     private static readonly Color StretchedColor = Color.orangeRed;
     private static readonly Color EraserColor = Color.gray;
 
-    // The particle every point of the cloth is built from, and the camera whose dragging the eraser takes over.
+    // The particle every point of the cloth is built from, the camera whose dragging the eraser takes over, and the material the sheet is rendered with.
+    // A folded cloth shows the back of some of its triangles, so the material's shader must draw both sides.
     [SerializeField]
     private GameObject m_ParticlePrefab;
 
     [SerializeField]
     private CameraManipulator m_CameraManipulator;
+
+    [SerializeField]
+    private Material m_ClothMaterial;
 
     // The control values.
     [SerializeField]
@@ -561,6 +632,9 @@ public sealed class ClothContents : MonoBehaviour
     private float m_Gust = 1f;
 
     [SerializeField]
+    private bool m_Rendering = true;
+
+    [SerializeField]
     private bool m_Tearing = true;
 
     // The particles and links of the current cloth, rebuilt with it.
@@ -579,6 +653,180 @@ public sealed class ClothContents : MonoBehaviour
 
     // The time the wind has been blowing, which moves the gust wave along.
     private float m_WindTime;
+
+    // Draws the cloth as a textured sheet while rendering is on.
+    private ClothRenderer m_ClothRenderer;
+
+    #endregion
+
+    #region Rendering Only
+
+    // Draws the cloth as a textured sheet that bends with the particles, with a vertex at each particle and two triangles across each square of four.
+    // It reads only the particles, so the cloth's physics needs no knowledge of how it is drawn.
+    // A square is drawn while all four of its corners remain, so the sheet tears wherever the particles are erased.
+    private sealed class ClothRenderer : IDisposable
+    {
+        public ClothRenderer(Material material)
+        {
+            m_Mesh = new Mesh { name = "Cloth" };
+            m_Mesh.MarkDynamic();
+            m_RenderParams = new RenderParams(material);
+        }
+
+        // Releases the sheet's mesh and buffers.
+        public void Dispose()
+        {
+            Destroy(m_Mesh);
+            DisposeBuffers();
+        }
+
+        // Lays the sheet out for a new cloth of the given size, with the texture stretched once across the whole grid.
+        // The bodies are the particles a row at a time from the top, and are kept so their positions can be read together each frame.
+        public void Build(int columns, int rows, NativeArray<PhysicsBody> bodies)
+        {
+            m_Columns = columns;
+            m_Rows = rows;
+
+            DisposeBuffers();
+            var particleCount = columns * rows;
+            m_Bodies = new NativeArray<PhysicsBody>(bodies, Allocator.Persistent);
+            m_Remaining = new NativeArray<bool>(particleCount, Allocator.Persistent);
+            m_Positions = new NativeArray<Vector3>(particleCount, Allocator.Persistent);
+            m_Triangles = new NativeArray<ushort>((columns - 1) * (rows - 1) * 6, Allocator.Persistent);
+
+            // Particles are numbered a row at a time from the top, so the first row takes the top of the texture.
+            var uvs = new NativeArray<Vector2>(particleCount, Allocator.Temp);
+            var colors = new NativeArray<Color32>(particleCount, Allocator.Temp);
+
+            for (var row = 0; row < rows; ++row)
+            {
+                for (var column = 0; column < columns; ++column)
+                {
+                    var particleIndex = row * columns + column;
+                    uvs[particleIndex] = new Vector2(column / (columns - 1f), 1f - row / (rows - 1f));
+                    colors[particleIndex] = Color.white;
+                }
+            }
+
+            m_Mesh.Clear();
+            m_Mesh.SetVertices(m_Positions);
+            m_Mesh.SetUVs(0, uvs);
+            m_Mesh.SetColors(colors);
+            uvs.Dispose();
+            colors.Dispose();
+
+            // No particles have been placed yet, so the triangles are filled on the first render.
+            m_TrianglesStale = true;
+        }
+
+        // Moves the sheet to the particles and draws it.
+        public void Render(PhysicsWorld world)
+        {
+            // The positions of every particle are read in one call.
+            // An erased particle's body is left out of the results rather than leaving a gap, so each result is matched to its particle in order.
+            using var transforms = PhysicsBody.GetBatchTransform(m_Bodies.AsReadOnlySpan());
+            if (transforms.Length == 0)
+                return;
+
+            var transformPlane = world.transformPlane;
+            var bounds = new Bounds();
+            var transformIndex = 0;
+
+            for (var particleIndex = 0; particleIndex < m_Bodies.Length; ++particleIndex)
+            {
+                var remains = transformIndex < transforms.Length && transforms[transformIndex].physicsBody == m_Bodies[particleIndex];
+
+                // A particle that has gone since the last frame takes its squares with it, so the triangles must be refilled.
+                if (m_Remaining[particleIndex] != remains)
+                {
+                    m_Remaining[particleIndex] = remains;
+                    m_TrianglesStale = true;
+                }
+
+                if (!remains)
+                    continue;
+
+                var position = PhysicsMath.ToPosition3D(transforms[transformIndex].position, Vector3.zero, transformPlane);
+                m_Positions[particleIndex] = position;
+
+                if (transformIndex++ == 0)
+                    bounds = new Bounds(position, Vector3.zero);
+                else
+                    bounds.Encapsulate(position);
+            }
+
+            m_Mesh.SetVertices(m_Positions, 0, m_Positions.Length, MeshUpdateFlags.DontRecalculateBounds);
+
+            if (m_TrianglesStale)
+            {
+                UpdateTriangles();
+                m_TrianglesStale = false;
+            }
+
+            m_Mesh.bounds = bounds;
+            Graphics.RenderMesh(m_RenderParams, m_Mesh, 0, Matrix4x4.identity);
+        }
+
+        // Fills the triangles of every square whose four corners all remain.
+        private void UpdateTriangles()
+        {
+            var triangleIndexCount = 0;
+
+            for (var row = 0; row < m_Rows - 1; ++row)
+            {
+                for (var column = 0; column < m_Columns - 1; ++column)
+                {
+                    var topLeft = row * m_Columns + column;
+                    var topRight = topLeft + 1;
+                    var bottomLeft = topLeft + m_Columns;
+                    var bottomRight = bottomLeft + 1;
+
+                    if (!m_Remaining[topLeft] || !m_Remaining[topRight] || !m_Remaining[bottomLeft] || !m_Remaining[bottomRight])
+                        continue;
+
+                    m_Triangles[triangleIndexCount++] = (ushort)topLeft;
+                    m_Triangles[triangleIndexCount++] = (ushort)topRight;
+                    m_Triangles[triangleIndexCount++] = (ushort)bottomRight;
+                    m_Triangles[triangleIndexCount++] = (ushort)topLeft;
+                    m_Triangles[triangleIndexCount++] = (ushort)bottomRight;
+                    m_Triangles[triangleIndexCount++] = (ushort)bottomLeft;
+                }
+            }
+
+            m_Mesh.SetIndices(m_Triangles, 0, triangleIndexCount, MeshTopology.Triangles, 0, calculateBounds: false);
+        }
+
+        // Releases the buffers sized for the current cloth.
+        private void DisposeBuffers()
+        {
+            if (m_Bodies.IsCreated)
+                m_Bodies.Dispose();
+
+            if (m_Remaining.IsCreated)
+                m_Remaining.Dispose();
+
+            if (m_Positions.IsCreated)
+                m_Positions.Dispose();
+
+            if (m_Triangles.IsCreated)
+                m_Triangles.Dispose();
+        }
+
+        // The sheet and how it is drawn.
+        private readonly Mesh m_Mesh;
+        private readonly RenderParams m_RenderParams;
+
+        // The size of the current cloth, its particle bodies, which of them remain, their positions and the triangles of the squares that remain.
+        private int m_Columns;
+        private int m_Rows;
+        private NativeArray<PhysicsBody> m_Bodies;
+        private NativeArray<bool> m_Remaining;
+        private NativeArray<Vector3> m_Positions;
+        private NativeArray<ushort> m_Triangles;
+
+        // Whether a particle has gone since the triangles were last filled.
+        private bool m_TrianglesStale;
+    }
 
     #endregion
 }
