@@ -625,11 +625,11 @@ public sealed class ClothContents : MonoBehaviour
 
     [SerializeField]
     [Range(0f, MaxWindSpeed)]
-    private float m_WindSpeed = 2.5f;
+    private float m_WindSpeed = 1.5f;
 
     [SerializeField]
     [Range(0f, MaxGust)]
-    private float m_Gust = 1f;
+    private float m_Gust = 1.5f;
 
     [SerializeField]
     private bool m_Rendering = true;

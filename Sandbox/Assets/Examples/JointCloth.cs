@@ -522,8 +522,8 @@ public sealed class JointCloth : SandboxExampleBehaviour
     private float m_ShearFrequency = 4f;
     private float m_SpringDamping = 0.5f;
     private float m_MaxStretch = 1.1f;
-    private float m_WindSpeed = 2.5f;
-    private float m_Gust = 1f;
+    private float m_WindSpeed = 1.5f;
+    private float m_Gust = 1.5f;
     private bool m_Rendering = true;
     private bool m_Tearing = true;
 
